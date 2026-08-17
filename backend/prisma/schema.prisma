@@ -1,0 +1,229 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = "file:./dev.db"
+}
+
+// ----------------------------------------------------------------------
+// DOMAIN RBAC
+// ----------------------------------------------------------------------
+model Role {
+  id          Int      @id @default(autoincrement())
+  name        String   @unique // e.g., 'ADMIN', 'DOSEN', 'MAHASISWA', 'VALIDATOR', 'DEKANAT'
+  description String?
+  users       User[]
+
+  @@map("roles")
+}
+
+model User {
+  id        Int       @id @default(autoincrement())
+  username  String    @unique
+  password  String
+  roleId    Int
+  role      Role      @relation(fields: [roleId], references: [id])
+  
+  // Relasi opsional ke profil
+  dosen     Dosen?
+  mahasiswa Mahasiswa?
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@map("users")
+}
+
+// ----------------------------------------------------------------------
+// DOMAIN MASTER
+// ----------------------------------------------------------------------
+model Dosen {
+  id      Int    @id @default(autoincrement())
+  nidn    String @unique
+  name    String
+  userId  Int    @unique
+  user    User   @relation(fields: [userId], references: [id])
+  kelas   Kelas[]
+
+  @@map("dosen")
+}
+
+model Mahasiswa {
+  id         Int    @id @default(autoincrement())
+  nim        String @unique
+  name       String
+  cohortYear Int
+  userId     Int    @unique
+  user       User   @relation(fields: [userId], references: [id])
+  krs        KRS[]
+  nilai      Nilai[]
+  dimStudent DimStudent?
+
+  @@map("mahasiswa")
+}
+
+model MataKuliah {
+  id          Int      @id @default(autoincrement())
+  code        String   @unique
+  name        String
+  description String?  // Deskripsi Mata Kuliah
+  credits     Int
+  kelas       Kelas[]
+  cpmk        CPMK[]
+
+  @@map("mata_kuliah")
+}
+
+model Kelas {
+  id           Int         @id @default(autoincrement())
+  name         String      // e.g., 'A', 'B'
+  mataKuliahId Int
+  mataKuliah   MataKuliah  @relation(fields: [mataKuliahId], references: [id])
+  dosenId      Int
+  dosen        Dosen       @relation(fields: [dosenId], references: [id])
+  semester     String      // e.g., '2026/2027 Ganjil'
+  krs          KRS[]
+  
+  @@map("kelas")
+}
+
+model KRS {
+  id          Int       @id @default(autoincrement())
+  mahasiswaId Int
+  mahasiswa   Mahasiswa @relation(fields: [mahasiswaId], references: [id])
+  kelasId     Int
+  kelas       Kelas     @relation(fields: [kelasId], references: [id])
+
+  @@map("krs")
+}
+
+// ----------------------------------------------------------------------
+// DOMAIN KURIKULUM (OBE)
+// ----------------------------------------------------------------------
+model CPL {
+  id          Int      @id @default(autoincrement())
+  code        String   @unique // e.g., 'CPL-1'
+  description String
+  cpmks       CPMK[]   // Relasi M:N
+  dimCurriculum DimCurriculum[]
+
+  @@map("cpl")
+}
+
+model CPMK {
+  id           Int        @id @default(autoincrement())
+  code         String     // e.g., 'CPMK-1'
+  description  String
+  cpls         CPL[]      // Relasi M:N
+  mataKuliahId Int
+  mataKuliah   MataKuliah @relation(fields: [mataKuliahId], references: [id])
+  subCpmk      SubCPMK[]
+
+  @@map("cpmk")
+}
+
+model SubCPMK {
+  id          Int      @id @default(autoincrement())
+  code        String   // e.g., 'Sub-CPMK-1.1'
+  description String
+  weight      Float    // Bobot penilaian
+  cpmkId      Int
+  cpmk        CPMK     @relation(fields: [cpmkId], references: [id])
+  
+  instrumenPenilaian InstrumenPenilaian[]
+
+  @@map("sub_cpmk")
+}
+
+// ----------------------------------------------------------------------
+// DOMAIN PENILAIAN
+// ----------------------------------------------------------------------
+model InstrumenPenilaian {
+  id             Int       @id @default(autoincrement())
+  name           String    // e.g., 'Tugas 1', 'UAS'
+  description    String?
+  aikenValidity  Float?    // Kalkulasi validitas Aiken (diisi oleh Validator)
+  isValid        Boolean   @default(false) // Cegat instrumen yg tidak valid
+  subCpmkId      Int
+  subCpmk        SubCPMK   @relation(fields: [subCpmkId], references: [id])
+  nilai          Nilai[]
+  dimInstrument  DimInstrument?
+
+  @@map("instrumen_penilaian")
+}
+
+model Nilai {
+  id                   Int                @id @default(autoincrement())
+  score                Float              // Nilai mentah (0-100)
+  mahasiswaId          Int
+  mahasiswa            Mahasiswa          @relation(fields: [mahasiswaId], references: [id])
+  instrumenPenilaianId Int
+  instrumenPenilaian   InstrumenPenilaian @relation(fields: [instrumenPenilaianId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("nilai_mahasiswa")
+}
+
+// ----------------------------------------------------------------------
+// DATA WAREHOUSE (OLAP) - BATCH PIPELINE TARGETS
+// ----------------------------------------------------------------------
+model DimStudent {
+  student_key Int       @id @default(autoincrement())
+  mahasiswaId Int       @unique
+  mahasiswa   Mahasiswa @relation(fields: [mahasiswaId], references: [id])
+  nim         String
+  name        String
+  cohortYear  Int
+  
+  facts       FactStudentAchievement[]
+
+  @@map("dim_student")
+}
+
+model DimCurriculum {
+  curriculum_key Int    @id @default(autoincrement())
+  cplId          Int    @unique
+  cpl            CPL    @relation(fields: [cplId], references: [id])
+  cplCode        String
+  
+  facts          FactStudentAchievement[]
+
+  @@map("dim_curriculum")
+}
+
+model DimInstrument {
+  instrument_key       Int                @id @default(autoincrement())
+  instrumenPenilaianId Int                @unique
+  instrumen            InstrumenPenilaian @relation(fields: [instrumenPenilaianId], references: [id])
+  name                 String
+  subCpmkCode          String
+  cpmkCode             String
+  
+  facts                FactStudentAchievement[]
+
+  @@map("dim_instrument")
+}
+
+model FactStudentAchievement {
+  id             Int           @id @default(autoincrement())
+  student_key    Int
+  curriculum_key Int
+  instrument_key Int
+  
+  student        DimStudent    @relation(fields: [student_key], references: [student_key])
+  curriculum     DimCurriculum @relation(fields: [curriculum_key], references: [curriculum_key])
+  instrument     DimInstrument @relation(fields: [instrument_key], references: [instrument_key])
+  
+  raw_score      Float
+  weighted_score Float
+  achieved_date  DateTime      @default(now())
+
+  @@map("fact_student_achievements")
+}
